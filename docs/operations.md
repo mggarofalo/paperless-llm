@@ -60,6 +60,8 @@ docker compose up -d worker
 
 `retry 123` reuses saved intent. Use `reprocess 123` for a completed enrolled document to submit fresh inference from current source state. Reprocessing is deliberate: it can propose changes to fields a person previously edited. Unresolved jobs must recover their existing intent rather than acquire a new identity.
 
+A job that fails with `current_taxonomy_not_visible` is on a document whose correspondent or document type the worker's Paperless account cannot view, so the model would see the field as empty. It fails on the first attempt and is not retried automatically. Give the account view permission on that object, then `retry` the job. Tags the account cannot view do not stop a job: they are left out of the model request and kept on the document, because sync only adds tags.
+
 Private state contains document metadata, prompts and results. Older versions may also have retained originals and rendered pages. The soft size cap may be exceeded by one in-flight attempt; the operation journal is in the separate audit volume. There is no automatic evidence-retention policy yet. Monitor both volumes and available disk space, keep encrypted backups, and do not delete pending jobs or journals. Docker console logs rotate at three 10 MiB files in the sample Compose.
 
 This initial filesystem implementation is intended for a personal library. It retains at most 10,000 enrolled jobs; reaching that cap pauses processing until capacity is addressed in a later version. Status and polls load full job records, so memory use grows with retained OCR. Do not discard completed-job indexes to reclaim space: they prevent duplicate processing. Capacity errors are exposed through the health pause reason.
