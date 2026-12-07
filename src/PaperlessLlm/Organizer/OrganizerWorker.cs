@@ -228,6 +228,7 @@ public sealed class OrganizerWorker : BackgroundService
     private async Task GenerateIntentAsync(OrganizerJob job, PaperlessTaxonomy taxonomy, OrganizerCheckpoint state, CancellationToken ct)
     {
         job.Source = await paperless.GetDocumentAsync(job.DocumentId, ct);
+        taxonomy = await RefreshIfStaleAsync(job.Source, taxonomy, ct);
         var attemptPath = Path.Combine(store.DirectoryPath, "evidence", job.JobId,
             job.Attempts + "-" + Guid.NewGuid().ToString("N"));
         AuditWriter.PrivateDirectory(attemptPath);
@@ -274,6 +275,17 @@ public sealed class OrganizerWorker : BackgroundService
         job.Model = options.Model; job.RenderedPages = pages;
         await SaveAsync(job, ct); // Never repeat inference merely because sync was interrupted.
     }
+
+    // The cycle's snapshot may predate taxonomy created and assigned since; only an ID still
+    // missing after a fresh read is treated as hidden from the token.
+    private async Task<PaperlessTaxonomy> RefreshIfStaleAsync(PaperlessDocument document, PaperlessTaxonomy snapshot, CancellationToken ct) =>
+        Covers(snapshot, document) ? snapshot : await paperless.GetTaxonomyAsync(ct);
+
+    private static bool Covers(PaperlessTaxonomy taxonomy, PaperlessDocument document) =>
+        Known(document.CorrespondentId, taxonomy.Correspondents) && Known(document.DocumentTypeId, taxonomy.DocumentTypes)
+        && document.Tags.All(id => Known(id, taxonomy.Tags));
+
+    private static bool Known(int? id, IReadOnlyList<NamedEntity> entities) => id is null || entities.Any(e => e.Id == id);
 
     private async Task SyncJobAsync(OrganizerJob job, OrganizerCheckpoint state, CancellationToken ct)
     {

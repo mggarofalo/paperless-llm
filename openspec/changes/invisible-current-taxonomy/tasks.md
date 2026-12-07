@@ -5,6 +5,7 @@
 ## 2. Job failure handling
 
 - [x] 2.1 Map the exception to `current_taxonomy_not_visible` in `OrganizerWorker` and fail the job on its first attempt. Cover with an organizer test that also checks a hidden tag no longer fails the job.
+- [x] 2.2 Re-read the taxonomy when the fresh document refers to an ID missing from the cycle's snapshot, so a newly created object is not mistaken for a hidden one. Cover with an organizer test.
 
 ## 3. Operator docs
 
@@ -12,6 +13,6 @@
 
 ## 4. Wrap up
 
-- [ ] 4.1 Run `openspec validate --strict`, the test suite and pre-commit.
+- [x] 4.1 Run `openspec validate --strict`, the test suite and pre-commit.
 - [ ] 4.2 Manual deployment acceptance (owner): on a document carrying a tag the service account cannot view, confirm the job completes and the hidden tag is still on the document after sync.
 - [ ] 4.3 Archive the change as the last commit on the branch.
