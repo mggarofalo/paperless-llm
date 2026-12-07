@@ -14,5 +14,5 @@
 ## 4. Wrap up
 
 - [x] 4.1 Run `openspec validate --strict`, the test suite and pre-commit.
-- [ ] 4.2 Manual deployment acceptance (owner): on a document carrying a tag the service account cannot view, confirm the job completes and the hidden tag is still on the document after sync.
-- [ ] 4.3 Archive the change as the last commit on the branch.
+- [ ] 4.2 Manual deployment acceptance (owner, after release; tracked on the issue): on a document carrying a tag the service account cannot view, confirm the job completes and the hidden tag is still on the document after sync.
+- [x] 4.3 Archive the change as the last commit on the branch.
