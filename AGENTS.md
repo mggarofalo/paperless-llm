@@ -54,3 +54,12 @@ exercised behavior, not a reason to add meaningless assertions.
 Changes to main go through a PR and passing CI; do not bypass branch protection.
 For releases, follow `.agents/skills/release/SKILL.md`. Stable version tag pushes
 trigger GitHub release publication; do not publish a release merely to test CI.
+
+## OpenSpec
+
+Specs live in `openspec/specs/<capability>/spec.md`; proposed changes in `openspec/changes/<change>/`. `openspec/config.yaml` holds the rules every change follows. The OpenSpec skills (`/openspec-propose`, `/openspec-apply-change`, `/openspec-archive-change`, …) are in `.claude/skills/` and `.agents/skills/`; the `openspec` CLI does the same from a shell.
+
+- **Spec before code.** A `feat` or `fix` change to behaviour starts with an OpenSpec change (proposal, delta specs, design if needed, tasks) committed on its branch before the implementation. Pure refactoring, docs, tooling, CI and dependency bumps don't need one.
+- **Naming.** Name each change `<slug>` (e.g. `export-csv`), matching the branch `<type>/<slug>` so change, branch and PR line up.
+- **Validate.** `openspec validate <change> --strict` passes before the PR is opened.
+- **Archive on the branch.** When every task is done, run `openspec archive <change> -y` as the last commit on the implementing branch, before the squash-merge, so code and specs land in one commit. Never archive in a separate PR after merge.

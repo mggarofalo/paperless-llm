@@ -1,0 +1,47 @@
+schema: spec-driven
+
+context: |
+  Paperless LLM is a single-owner worker that the owner runs from released GHCR
+  images with Docker Compose on a Linux host, against their own Paperless-ngx
+  library. Agents have no access to that deployment; the only view of live data
+  is the read-only paperless CLI described in AGENTS.md.
+
+  The owner upgrades in place and keeps the auth, organizer-state and audit
+  volumes across releases. Persisted state is a compatibility surface: job and
+  checkpoint files, the operation journal, run requests, the auth-volume layout,
+  the prompt output contract, CLI command and PPLLM_* names, and Compose
+  behaviour. A change to any of them needs an upgrade path for existing volumes
+  and an honest rollback story; never assume a fresh install.
+
+  Live sign-in, credential renewal, provider behaviour and model accuracy cannot
+  be proven in CI, which runs only synthetic fixtures and fake bridges. Model
+  quality claims need a private held-out evaluation recorded under
+  docs/evaluations/.
+
+  Name each OpenSpec change `<slug>` and its branch `<type>/<slug>` so
+  change, branch and PR line up.
+
+  Branching, commits, the write boundaries, credential rules and the
+  complexity limit are in AGENTS.md; they are binding and not repeated here.
+
+rules:
+  proposal:
+    - State what is out of scope.
+    - Say whether the change touches a compatibility surface (persisted job, checkpoint, journal or run files; auth-volume layout; prompt output contract; CLI or PPLLM_* names; Compose) and how existing volumes upgrade and roll back.
+    - Say whether the data sent to the model, or the set of Paperless fields the worker can write, changes.
+  specs:
+    - Use a flat layout, `specs/<capability>/spec.md`, named for a durable behaviour (e.g. `document-sync`), never for a layer, PR or task.
+    - Where a docs/ page already covers the capability, reuse its vocabulary (job, intent, run, needs review, harness, bridge) instead of coining new names.
+    - Failure scenarios name the fixed error or pause code (e.g. `sync_conflict`, `auth_required`) and, for CLI commands, the exit status.
+  design:
+    - Name the module that owns each new piece (Organizer, Intent, Sync, Runner and its runner/ bridge, Paperless, Alerts, or PaperlessLlm.Eval).
+    - Say what happens to jobs, saved intents and journals that are in flight when the new version starts, and when an older version starts against the new state.
+  tasks:
+    - Put refactoring tasks (behaviour unchanged, tests still green) before tasks that change behaviour.
+    - Put tests in the same task as the behaviour they cover, using synthetic fixtures.
+    - When behaviour depends on live sign-in, a provider or a real Paperless instance, add a separate manual deployment acceptance task that names what the owner checks.
+
+operations:
+  archive:
+    guidance:
+      - Archive on the change's branch as the last commit before squash-merge, after every task is done, so code and specs land in one commit; main only accepts PRs, so archiving after merge would need a second PR.
