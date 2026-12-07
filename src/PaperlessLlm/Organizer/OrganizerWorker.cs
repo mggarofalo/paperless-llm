@@ -297,9 +297,9 @@ public sealed class OrganizerWorker : BackgroundService
     {
         if (exception is ProposalValidationException) job.Intent = null;
         // Raw provider exceptions may contain prompts, OCR or credentials; persist only fixed codes.
-        bool conflict = exception is SyncConflictException;
+        bool permanent = exception is SyncConflictException or CurrentTaxonomyNotVisibleException;
         job.ErrorCode = FailureCode(job, exception);
-        job.State = conflict || job.Attempts >= options.MaxAttempts ? OrganizerJobState.Failed : OrganizerJobState.RetryWaiting;
+        job.State = permanent || job.Attempts >= options.MaxAttempts ? OrganizerJobState.Failed : OrganizerJobState.RetryWaiting;
         job.NextAttemptAt = job.State == OrganizerJobState.RetryWaiting
             ? clock.GetUtcNow() + TimeSpan.FromTicks(options.RetryBaseDelay.Ticks * (1L << Math.Min(job.Attempts - 1, 9))) : null;
         await SaveAsync(job, ct);
@@ -308,6 +308,7 @@ public sealed class OrganizerWorker : BackgroundService
     private static string FailureCode(OrganizerJob job, Exception exception) => exception switch
     {
         SyncConflictException => "sync_conflict",
+        CurrentTaxonomyNotVisibleException => CurrentTaxonomyNotVisibleException.Code,
         PaperlessException { Code: "paperless_not_found" } => "document_not_visible",
         _ => job.Intent is null ? "inference_failed" : "sync_failed"
     };

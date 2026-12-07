@@ -63,6 +63,26 @@ public sealed class NamedIntentContractTests
     }
 
     [Fact]
+    public void OmitsCurrentTagsHiddenFromTheToken()
+    {
+        var document = Document with { Tags = [4, 77] };
+        var payload = JsonNode.Parse(NamedIntentContract.Payload(IntentPrompt.Build(document, Taxonomy, 0), Taxonomy))!;
+        Assert.Equal("""["cars"]""", payload["document"]!["tags"]!.ToJsonString());
+        Assert.DoesNotContain("77", payload["document"]!["tags"]!.ToJsonString());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void RefusesPayloadWhenCurrentCorrespondentOrTypeIsHiddenFromTheToken(bool correspondent)
+    {
+        var document = correspondent ? Document with { CorrespondentId = 77 } : Document with { DocumentTypeId = 77 };
+        var error = Assert.Throws<CurrentTaxonomyNotVisibleException>(() =>
+            NamedIntentContract.Payload(IntentPrompt.Build(document, Taxonomy, 0), Taxonomy));
+        Assert.Equal("current_taxonomy_not_visible", error.Message);
+    }
+
+    [Fact]
     public void ConvertsNamesWithoutSendingNumericTaxonomyOrReferences()
     {
         var payload = JsonNode.Parse(NamedIntentContract.Payload(IntentPrompt.Build(Document, Taxonomy, 0), Taxonomy))!;
