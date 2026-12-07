@@ -228,6 +228,7 @@ public sealed class OrganizerWorker : BackgroundService
     private async Task GenerateIntentAsync(OrganizerJob job, PaperlessTaxonomy taxonomy, OrganizerCheckpoint state, CancellationToken ct)
     {
         job.Source = await paperless.GetDocumentAsync(job.DocumentId, ct);
+        taxonomy = await RefreshIfStaleAsync(job.Source, taxonomy, ct);
         var attemptPath = Path.Combine(store.DirectoryPath, "evidence", job.JobId,
             job.Attempts + "-" + Guid.NewGuid().ToString("N"));
         AuditWriter.PrivateDirectory(attemptPath);
@@ -275,6 +276,17 @@ public sealed class OrganizerWorker : BackgroundService
         await SaveAsync(job, ct); // Never repeat inference merely because sync was interrupted.
     }
 
+    // The cycle's snapshot may predate taxonomy created and assigned since; only an ID still
+    // missing after a fresh read is treated as hidden from the token.
+    private async Task<PaperlessTaxonomy> RefreshIfStaleAsync(PaperlessDocument document, PaperlessTaxonomy snapshot, CancellationToken ct) =>
+        Covers(snapshot, document) ? snapshot : await paperless.GetTaxonomyAsync(ct);
+
+    private static bool Covers(PaperlessTaxonomy taxonomy, PaperlessDocument document) =>
+        Known(document.CorrespondentId, taxonomy.Correspondents) && Known(document.DocumentTypeId, taxonomy.DocumentTypes)
+        && document.Tags.All(id => Known(id, taxonomy.Tags));
+
+    private static bool Known(int? id, IReadOnlyList<NamedEntity> entities) => id is null || entities.Any(e => e.Id == id);
+
     private async Task SyncJobAsync(OrganizerJob job, OrganizerCheckpoint state, CancellationToken ct)
     {
         await HeartbeatAsync(state, ct);
@@ -297,9 +309,9 @@ public sealed class OrganizerWorker : BackgroundService
     {
         if (exception is ProposalValidationException) job.Intent = null;
         // Raw provider exceptions may contain prompts, OCR or credentials; persist only fixed codes.
-        bool conflict = exception is SyncConflictException;
+        bool permanent = exception is SyncConflictException or CurrentTaxonomyNotVisibleException;
         job.ErrorCode = FailureCode(job, exception);
-        job.State = conflict || job.Attempts >= options.MaxAttempts ? OrganizerJobState.Failed : OrganizerJobState.RetryWaiting;
+        job.State = permanent || job.Attempts >= options.MaxAttempts ? OrganizerJobState.Failed : OrganizerJobState.RetryWaiting;
         job.NextAttemptAt = job.State == OrganizerJobState.RetryWaiting
             ? clock.GetUtcNow() + TimeSpan.FromTicks(options.RetryBaseDelay.Ticks * (1L << Math.Min(job.Attempts - 1, 9))) : null;
         await SaveAsync(job, ct);
@@ -308,6 +320,7 @@ public sealed class OrganizerWorker : BackgroundService
     private static string FailureCode(OrganizerJob job, Exception exception) => exception switch
     {
         SyncConflictException => "sync_conflict",
+        CurrentTaxonomyNotVisibleException => CurrentTaxonomyNotVisibleException.Code,
         PaperlessException { Code: "paperless_not_found" } => "document_not_visible",
         _ => job.Intent is null ? "inference_failed" : "sync_failed"
     };

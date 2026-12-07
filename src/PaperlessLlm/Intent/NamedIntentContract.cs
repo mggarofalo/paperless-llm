@@ -4,6 +4,12 @@ using PaperlessLlm.Paperless;
 
 namespace PaperlessLlm.Intent;
 
+/// <summary>The document's current correspondent or document type is not in the token's visible taxonomy.</summary>
+public sealed class CurrentTaxonomyNotVisibleException() : Exception(Code)
+{
+    public const string Code = "current_taxonomy_not_visible";
+}
+
 /// <summary>Models select exact names; code binds IDs and validates before synchronization.</summary>
 public static class NamedIntentContract
 {
@@ -28,8 +34,10 @@ public static class NamedIntentContract
         var document = payload["document"]!;
         document["correspondent"] = CurrentName(document["correspondent"], taxonomy.Correspondents);
         document["document_type"] = CurrentName(document["document_type"], taxonomy.DocumentTypes);
+        // Sync only adds tags and keeps every current ID, so a tag the token cannot see is preserved unseen.
         document["tags"] = new JsonArray(document["tags"]!.AsArray()
-            .Select(id => (JsonNode?)JsonValue.Create(CurrentName(id, taxonomy.Tags))).ToArray());
+            .Select(id => VisibleName(id!.GetValue<int>(), taxonomy.Tags)).OfType<string>()
+            .Select(name => (JsonNode?)JsonValue.Create(name)).ToArray());
         foreach (var field in new[] { "tags", "correspondents", "document_types" })
         {
             var entities = payload["allowed_taxonomy"]![field]!.AsArray();
@@ -66,8 +74,12 @@ public static class NamedIntentContract
         return IntentValidator.Validate(intent.ToJsonString(), document, taxonomy, pageCount).GetRawText();
     }
 
+    // A hidden correspondent or type would look empty to the model, inviting it to replace a restricted value.
     private static string? CurrentName(JsonNode? id, IReadOnlyList<NamedEntity> entities) => id is null ? null :
-        entities.Single(e => e.Id == id.GetValue<int>()).Name;
+        VisibleName(id.GetValue<int>(), entities) ?? throw new CurrentTaxonomyNotVisibleException();
+
+    private static string? VisibleName(int id, IReadOnlyList<NamedEntity> entities) =>
+        entities.SingleOrDefault(e => e.Id == id)?.Name;
 
     private static int ResolveName(JsonNode? value, IReadOnlyList<NamedEntity> entities)
     {

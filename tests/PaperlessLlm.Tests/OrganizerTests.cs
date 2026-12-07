@@ -36,6 +36,61 @@ public sealed class OrganizerTests : IDisposable
         Assert.Equal(1, (await worker.RunOnceAsync()).Completed);
         Assert.Equal(1, source.Inferences);
     }
+    private OrganizerWorker PromptWorker(string path) => new(source, source, new PaperlessLlm.Intent.OrganizationPrompt(path, "gpt-6-sol", "pi-0.99.2"), source, source,
+        new OrganizerOptions { StateDirectory = root, SourceUrl = "https://example.test", BackfillLimit = 1, UseExistingOcr = true },
+        NullLogger<OrganizerWorker>.Instance);
+    private async Task<string> PolicyAsync()
+    {
+        Directory.CreateDirectory(root);
+        var path = Path.Combine(root, "policy.txt");
+        await File.WriteAllTextAsync(path, "Policy A");
+        return path;
+    }
+    [Fact] public async Task CurrentTagHiddenFromTokenDoesNotBlockOrganization()
+    {
+        // Tag 23 is on the document but not in the token's visible taxonomy.
+        source.Docs[1] = SyntheticDocuments.Document(1);
+        source.Output = """
+            {"schema_version":"1","title":{"action":"keep","value":null,"evidence":[]},
+            "date":{"action":"keep","value":null,"evidence":[]},"correspondent":{"action":"keep","value":null,"evidence":[]},
+            "document_type":{"action":"keep","value":null,"evidence":[]},"add_tags":[{"name":"receipts","evidence":["Receipt"]}],
+            "ocr":{"action":"keep","pages":[],"evidence":[]},"uncertainty":[]}
+            """;
+        using var worker = PromptWorker(await PolicyAsync());
+        Assert.Equal(1, (await worker.RunOnceAsync()).Completed);
+        Assert.Equal(1, source.Inferences);
+        Assert.Equal(3, source.LastIntent!.Value.GetProperty("add_tags")[0].GetProperty("id").GetInt32());
+    }
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CurrentCorrespondentOrTypeHiddenFromTokenFailsAtOnceWithFixedCode(bool correspondent)
+    {
+        var document = SyntheticDocuments.Document(1) with { Tags = [] };
+        source.Docs[1] = correspondent ? document with { CorrespondentId = 5 } : document with { DocumentTypeId = 5 };
+        using var worker = PromptWorker(await PolicyAsync());
+        Assert.Equal(1, (await worker.RunOnceAsync()).Failed);
+        var job = Assert.Single((await OrganizerStatusReader.ReadAsync(root)).Jobs);
+        Assert.Equal(OrganizerJobState.Failed, job.State);
+        Assert.Equal("current_taxonomy_not_visible", job.ErrorCode);
+        Assert.Equal(1, job.Attempts);
+        Assert.Equal(0, source.Inferences);
+    }
+    [Fact] public async Task CorrespondentCreatedAfterCycleSnapshotIsNotTreatedAsHidden()
+    {
+        source.Docs[1] = SyntheticDocuments.Document(1) with { Tags = [], CorrespondentId = 5 };
+        source.LateCorrespondent = true;
+        source.Output = """
+            {"schema_version":"1","title":{"action":"keep","value":null,"evidence":[]},
+            "date":{"action":"keep","value":null,"evidence":[]},"correspondent":{"action":"keep","value":null,"evidence":[]},
+            "document_type":{"action":"keep","value":null,"evidence":[]},"add_tags":[],
+            "ocr":{"action":"keep","pages":[],"evidence":[]},"uncertainty":[]}
+            """;
+        using var worker = PromptWorker(await PolicyAsync());
+        Assert.Equal(1, (await worker.RunOnceAsync()).Completed);
+        Assert.Equal(2, source.TaxonomyReads);
+        Assert.Equal(1, source.Inferences);
+    }
     [Fact] public async Task BaselineAndRestartPreserveCompletedIdsAfterHumanEdits()
     {
         source.Docs[1] = SyntheticDocuments.Document(1);
@@ -321,7 +376,8 @@ public sealed class OrganizerTests : IDisposable
         public Dictionary<int, PaperlessDocument> Docs { get; } = [];
         public List<string?> Filters { get; } = [];
         public int Inferences, Syncs;
-        public bool FailSync, CancelSync, Conflict, AuthFail, Invalid, RateLimit, TaxonomyFail, HiddenReviewTag;
+        public bool FailSync, CancelSync, Conflict, AuthFail, Invalid, RateLimit, TaxonomyFail, HiddenReviewTag, LateCorrespondent;
+        public int TaxonomyReads;
         public CancellationTokenSource? Cancellation;
         public Task<IReadOnlyList<PaperlessDocument>> ListDocumentsAsync(string? tagName = "needs review", int limit = 10, int? afterId = null, CancellationToken ct = default)
         { Filters.Add(tagName); return Task.FromResult<IReadOnlyList<PaperlessDocument>>(Docs.Values.Where(x => afterId is null || x.Id > afterId).OrderBy(x => x.Id).Take(limit).ToArray()); }
@@ -330,7 +386,9 @@ public sealed class OrganizerTests : IDisposable
         public Task<PaperlessTaxonomy> GetTaxonomyAsync(CancellationToken ct = default)
         {
             if (TaxonomyFail) throw new PaperlessException("private", "paperless_authentication_failed");
-            return Task.FromResult(new PaperlessTaxonomy(HiddenReviewTag ? [] : [new(2, "needs review"), new(3, "receipts")], [], []));
+            // LateCorrespondent: correspondent 5 is created after the cycle's first taxonomy read.
+            var correspondents = LateCorrespondent && ++TaxonomyReads > 1 ? [new(5, "Late vendor")] : Array.Empty<NamedEntity>();
+            return Task.FromResult(new PaperlessTaxonomy(HiddenReviewTag ? [] : [new(2, "needs review"), new(3, "receipts")], correspondents, []));
         }
         public async Task<OriginalDocument> DownloadOriginalAsync(int id, string destination, CancellationToken ct = default)
         { Downloads++; if (File.Exists(destination)) throw new IOException("download_destination_exists"); await File.WriteAllTextAsync(destination, "image", ct); return new(destination, "image/png", "hash", 5); }
